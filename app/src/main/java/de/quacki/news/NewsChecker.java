@@ -2,12 +2,16 @@ package de.quacki.news;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -18,19 +22,28 @@ import java.util.Set;
 
 public class NewsChecker {
 
+    private static final String TAG = "Quacki";
+
     private static final String FEED_URL =
             "https://baedle.com/neuigkeiten/index.json";
 
     private static final String PREFS = "news_state";
+
+    private static final int CONNECT_TIMEOUT = 15000;
+    private static final int READ_TIMEOUT = 15000;
+
+    private static final int MAX_FEED_SIZE = 2 * 1024 * 1024;
 
     public static void check(Context context) {
 
         HttpURLConnection connection = null;
 
         try {
+
             SharedPreferences prefs =
                     context.getSharedPreferences(
-                            PREFS, Context.MODE_PRIVATE
+                            PREFS,
+                            Context.MODE_PRIVATE
                     );
 
             URL url = new URL(FEED_URL);
@@ -38,12 +51,19 @@ public class NewsChecker {
             connection =
                     (HttpURLConnection) url.openConnection();
 
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(15000);
+            connection.setConnectTimeout(CONNECT_TIMEOUT);
+            connection.setReadTimeout(READ_TIMEOUT);
             connection.setRequestMethod("GET");
+
             connection.setRequestProperty(
-                    "User-Agent", "BaedleNews/1.0"
+                    "User-Agent", "Quacki/1.0"
             );
+
+            connection.setRequestProperty(
+                    "Accept", "application/json"
+            );
+
+            // ETag verwenden
 
             String etag = prefs.getString("etag", null);
 
@@ -53,9 +73,10 @@ public class NewsChecker {
                 );
             }
 
-            long modified = prefs.getLong(
-                    "last_modified", 0
-            );
+            // Last-Modified verwenden
+
+            long modified =
+                    prefs.getLong("last_modified", 0);
 
             if (modified > 0) {
                 connection.setIfModifiedSince(modified);
@@ -64,30 +85,24 @@ public class NewsChecker {
             int response = connection.getResponseCode();
 
             if (response == HttpURLConnection.HTTP_NOT_MODIFIED) {
+
+                Log.d(TAG, "Keine neuen Feed-Daten (304)");
                 return;
             }
 
             if (response != HttpURLConnection.HTTP_OK) {
+
+                Log.w(TAG, "HTTP-Fehler: " + response);
                 return;
             }
 
-            StringBuilder json = new StringBuilder();
+            // Feed lesen
 
-            try (BufferedReader reader =
-                    new BufferedReader(
-                            new InputStreamReader(
-                                    connection.getInputStream(),
-                                    StandardCharsets.UTF_8
-                            ))) {
+            String json = readResponse(
+                    connection.getInputStream()
+            );
 
-                String line;
-
-                while ((line = reader.readLine()) != null) {
-                    json.append(line);
-                }
-            }
-
-            JSONObject root = new JSONObject(json.toString());
+            JSONObject root = new JSONObject(json);
 
             JSONArray items = root.getJSONArray("items");
 
@@ -107,37 +122,60 @@ public class NewsChecker {
 
             for (int i = 0; i < items.length(); i++) {
 
-                JSONObject item = items.getJSONObject(i);
+                try {
 
-                String id = item.optString("id");
-                String title = item.optString("title");
-                String summary = item.optString("summary");
-                String articleUrl = item.optString("url");
+                    JSONObject item = items.getJSONObject(i);
 
-                if (id.isEmpty() || articleUrl.isEmpty()) {
-                    continue;
+                    String id = item.optString("id", "");
+                    String title = item.optString("title", "");
+                    String summary = item.optString("summary", "");
+                    String articleUrl = item.optString("url", "");
+
+                    if (id.isEmpty()) {
+                        continue;
+                    }
+
+                    if (!isValidUrl(articleUrl)) {
+                        Log.w(TAG, "Ungültige Artikel-URL: " + articleUrl);
+                        continue;
+                    }
+
+                    if (updated.contains(id)) {
+                        continue;
+                    }
+
+                    updated.add(id);
+
+                    if (initialized) {
+
+                        newItems.add(
+                                new NewsItem(
+                                        id,
+                                        title,
+                                        summary,
+                                        articleUrl
+                                )
+                        );
+                    }
+
+                } catch (Exception e) {
+
+                    Log.w(TAG,
+                            "Fehlerhafter Feed-Eintrag " + i, e);
                 }
-
-                if (initialized && !known.contains(id)) {
-
-                    newItems.add(new NewsItem(
-                            id,
-                            title,
-                            summary,
-                            articleUrl
-                    ));
-                }
-
-                updated.add(id);
             }
+
+            // Erst nach erfolgreicher Verarbeitung speichern
 
             SharedPreferences.Editor editor =
                     prefs.edit();
 
             editor.putStringSet("known_ids", updated);
+
             editor.putBoolean("initialized", true);
 
-            String newEtag = connection.getHeaderField("ETag");
+            String newEtag =
+                    connection.getHeaderField("ETag");
 
             if (newEtag != null) {
                 editor.putString("etag", newEtag);
@@ -152,25 +190,80 @@ public class NewsChecker {
 
             editor.apply();
 
+            Log.i(TAG,
+                    "Feed geprüft. Neue Artikel: "
+                            + newItems.size());
+
+            // Benachrichtigungen
+
             if (!newItems.isEmpty()) {
+
                 NotificationHelper.showNewArticles(
-                        context, newItems
+                        context,
+                        newItems
                 );
             }
 
         } catch (Exception e) {
 
-            android.util.Log.e(
-                    "BaedleNews",
-                    "News-Abfrage fehlgeschlagen",
-                    e
-            );
+            Log.e(TAG,
+                    "News-Abfrage fehlgeschlagen", e);
 
         } finally {
 
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+    }
+
+    private static String readResponse(InputStream input)
+            throws Exception {
+
+        try (InputStream in = input;
+             ByteArrayOutputStream output =
+                     new ByteArrayOutputStream()) {
+
+            byte[] buffer = new byte[8192];
+
+            int total = 0;
+            int length;
+
+            while ((length = in.read(buffer)) != -1) {
+
+                total += length;
+
+                if (total > MAX_FEED_SIZE) {
+                    throw new Exception(
+                            "Feed überschreitet maximale Größe"
+                    );
+                }
+
+                output.write(buffer, 0, length);
+            }
+
+            return output.toString("UTF-8");
+        }
+    }
+
+    private static boolean isValidUrl(String url) {
+
+        try {
+
+            Uri uri = Uri.parse(url);
+
+            String host = uri.getHost();
+
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    && host != null
+                    && (
+                        host.equalsIgnoreCase("baedle.com")
+                        || host.toLowerCase().endsWith(".baedle.com")
+                    );
+
+        } catch (Exception e) {
+
+            return false;
         }
     }
 }

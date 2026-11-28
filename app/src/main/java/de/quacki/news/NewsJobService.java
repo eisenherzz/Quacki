@@ -2,6 +2,7 @@ package de.quacki.news;
 
 import android.app.job.JobParameters;
 import android.app.job.JobService;
+import android.util.Log;
 
 public class NewsJobService extends JobService {
 
@@ -12,11 +13,19 @@ public class NewsJobService extends JobService {
 
         worker = new Thread(() -> {
 
-            NewsChecker.check(getApplicationContext());
+            try {
+                NewsChecker.check(getApplicationContext());
 
-            jobFinished(params, false);
+            } catch (Exception e) {
+                Log.e("Quacki", "Job fehlgeschlagen", e);
+
+            } finally {
+
+                jobFinished(params, false);
+            }
         });
 
+        worker.setName("Quacki-NewsJob");
         worker.start();
 
         return true;
@@ -27,6 +36,7 @@ public class NewsJobService extends JobService {
 
         if (worker != null) {
             worker.interrupt();
+            worker = null;
         }
 
         return true;

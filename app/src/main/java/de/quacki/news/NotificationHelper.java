@@ -8,36 +8,45 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.util.Log;
 
 import java.util.List;
 
 public class NotificationHelper {
 
-    private static final String CHANNEL_ID = "quacki_news";
+    private static final String TAG = "Quacki";
 
+    private static final String CHANNEL_ID = "quacki_news";
     private static final String GROUP_KEY = "quacki_news_group";
+
+    private static final int SUMMARY_ID = 9998;
+
+    private static final String NEWS_URL =
+            "https://baedle.com/neuigkeiten/";
 
     public static void createChannel(Context context) {
 
-        if (Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT < 26) {
+            return;
+        }
 
-            NotificationChannel channel =
-                    new NotificationChannel(
-                            CHANNEL_ID,
-                            "Bädle Neuigkeiten",
-                            NotificationManager.IMPORTANCE_DEFAULT
-                    );
+        NotificationChannel channel =
+                new NotificationChannel(
+                        CHANNEL_ID,
+                        "Quacki Neuigkeiten",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                );
 
-            channel.setDescription(
-                    "Neue Nachrichten vom Bädle"
-            );
+        channel.setDescription(
+                "Benachrichtigungen über neue Nachrichten"
+        );
 
-            NotificationManager manager =
-                    context.getSystemService(
-                            NotificationManager.class
-                    );
+        NotificationManager manager =
+                context.getSystemService(NotificationManager.class);
 
+        if (manager != null) {
             manager.createNotificationChannel(channel);
         }
     }
@@ -46,10 +55,15 @@ public class NotificationHelper {
             Context context,
             List<NewsItem> articles) {
 
+        if (articles == null || articles.isEmpty()) {
+            return;
+        }
+
         if (Build.VERSION.SDK_INT >= 33 &&
                 context.checkSelfPermission(
                         Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "Benachrichtigungsberechtigung fehlt");
             return;
         }
 
@@ -61,87 +75,154 @@ public class NotificationHelper {
                                 Context.NOTIFICATION_SERVICE
                         );
 
-        Notification.InboxStyle inbox =
-                new Notification.InboxStyle();
+        if (manager == null) {
+            return;
+        }
+
+        int count = 0;
 
         for (NewsItem article : articles) {
 
-            Intent intent =
-                    new Intent(context, MainActivity.class);
+            if (article == null || !isValidUrl(article.url)) {
+                continue;
+            }
 
-            intent.putExtra("url", article.url);
+            try {
 
-            PendingIntent pendingIntent =
-                    PendingIntent.getActivity(
-                            context,
-                            article.id.hashCode(),
-                            intent,
-                            PendingIntent.FLAG_UPDATE_CURRENT |
-                                    PendingIntent.FLAG_IMMUTABLE
-                    );
+                Intent intent =
+                        new Intent(context, MainActivity.class);
 
-            Notification.Builder notification =
-                    createBuilder(context);
+                intent.putExtra("url", article.url);
 
-            notification
-                    .setSmallIcon(R.drawable.ic_launcher)
-                    .setContentTitle(article.title)
-                    .setContentText(article.summary)
-                    .setStyle(
-                            new Notification.BigTextStyle()
-                                    .bigText(article.summary)
-                    )
-                    .setContentIntent(pendingIntent)
-                    .setAutoCancel(true)
-                    .setGroup(GROUP_KEY);
+                intent.setFlags(
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                );
 
-            int notificationId =
-                    0x40000000 |
-                            (article.id.hashCode() & 0x3fffffff);
+                PendingIntent pendingIntent =
+                        PendingIntent.getActivity(
+                                context,
+                                article.id.hashCode(),
+                                intent,
+                                PendingIntent.FLAG_UPDATE_CURRENT |
+                                PendingIntent.FLAG_IMMUTABLE
+                        );
 
-            manager.notify(notificationId, notification.build());
+                Notification.Builder notification =
+                        createBuilder(context);
 
-            inbox.addLine(article.title);
+                notification
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setContentTitle(
+                                article.title != null &&
+                                !article.title.isEmpty()
+                                        ? article.title
+                                        : "Neue Nachricht"
+                        )
+                        .setContentText(
+                                article.summary != null
+                                        ? article.summary
+                                        : ""
+                        )
+                        .setStyle(
+                                new Notification.BigTextStyle()
+                                        .bigText(
+                                                article.summary != null
+                                                        ? article.summary
+                                                        : ""
+                                        )
+                        )
+                        .setContentIntent(pendingIntent)
+                        .setAutoCancel(true)
+                        .setGroup(GROUP_KEY);
+
+                int notificationId =
+                        0x40000000 |
+                        (article.id.hashCode() & 0x3fffffff);
+
+                manager.notify(
+                        notificationId,
+                        notification.build()
+                );
+
+                count++;
+
+            } catch (Exception e) {
+
+                Log.e(TAG,
+                        "Benachrichtigung fehlgeschlagen", e);
+            }
         }
 
-        if (Build.VERSION.SDK_INT >= 24) {
+        if (count == 0) {
+            return;
+        }
+
+        try {
 
             Intent intent =
                     new Intent(context, MainActivity.class);
 
-            intent.putExtra(
-                    "url",
-                    "https://baedle.com/neuigkeiten/"
-            );
+            intent.putExtra("url", NEWS_URL);
 
             PendingIntent pendingIntent =
                     PendingIntent.getActivity(
                             context,
-                            9999,
+                            SUMMARY_ID,
                             intent,
                             PendingIntent.FLAG_UPDATE_CURRENT |
-                                    PendingIntent.FLAG_IMMUTABLE
+                            PendingIntent.FLAG_IMMUTABLE
                     );
 
             Notification.Builder summary =
                     createBuilder(context);
 
             summary
-                    .setSmallIcon(R.drawable.ic_launcher)
-                    .setContentTitle("Bädle News")
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Quacki Neuigkeiten")
                     .setContentText(
-                            articles.size() +
-                                    " neue Neuigkeiten"
+                            count + " neue Nachrichten"
                     )
                     .setStyle(
-                            inbox.setSummaryText("Bädle e.V.")
+                            new Notification.InboxStyle()
+                                    .setSummaryText("Quacki")
                     )
                     .setGroup(GROUP_KEY)
                     .setGroupSummary(true)
                     .setContentIntent(pendingIntent)
                     .setAutoCancel(true);
 
-            manager.notify(9998, summary.build());
+            manager.notify(SUMMARY_ID, summary.build());
+
+        } catch (Exception e) {
+
+            Log.e(TAG,
+                    "Zusammenfassung fehlgeschlagen", e);
+        }
+    }
+
+    private static boolean isValidUrl(String url) {
+
+        if (url == null || url.isEmpty()) {
+            return false;
+        }
+
+        try {
+
+            Uri uri = Uri.parse(url);
+
+            String host = uri.getHost();
+
+            return "https".equalsIgnoreCase(uri.getScheme())
+                    && host != null
+                    && (
+                        host.equalsIgnoreCase("baedle.com")
+                        || host.toLowerCase().endsWith(".baedle.com")
+                    );
+
+        } catch (Exception e) {
+
+            return false;
         }
     }
 
