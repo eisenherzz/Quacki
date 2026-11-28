@@ -26,8 +26,5 @@ https://baedle.com/
 Newsfeed:
 https://baedle.com/neuigkeiten/index.json
 
-## Build
-
-./gradlew assembleDebug
 
 
