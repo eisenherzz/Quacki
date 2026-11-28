@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup; 
 import android.view.Window; 
 import android.view.WindowManager; 
+import android.view.WindowInsets; 
 import android.webkit.WebResourceError; 
 import android.webkit.WebResourceRequest; 
 import android.webkit.WebView; 
@@ -104,6 +105,8 @@ private void initializeWebView() {
     try {
 
         webView = new WebView(this);
+
+        webView.setFitsSystemWindows(true);
 
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
@@ -198,6 +201,7 @@ private boolean handleUrl(Uri uri) {
     }
 
     try {
+
         Intent intent = new Intent(
                 Intent.ACTION_VIEW,
                 uri
@@ -206,6 +210,7 @@ private boolean handleUrl(Uri uri) {
         startActivity(intent);
 
     } catch (Exception e) {
+
         Log.e(TAG, "Externer Link konnte nicht geöffnet werden", e);
     }
 
