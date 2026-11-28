@@ -9,7 +9,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
-import android.view.ViewGroup;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -27,26 +29,18 @@ public class MainActivity extends Activity {
 
     private WebView webView;
 
-    private static boolean isInternal(Uri uri) {
-
-        String scheme = uri.getScheme();
-        String host = uri.getHost();
-
-        return "https".equalsIgnoreCase(scheme)
-                && host != null
-                && (host.equalsIgnoreCase("baedle.com")
-                || host.toLowerCase().endsWith(".baedle.com"));
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        configureSystemBars();
 
         NotificationHelper.createChannel(this);
 
         initializeWebView();
 
         if (webView != null) {
+
             String target = getIntent().getStringExtra("url");
 
             openUrl(target != null ? target : HOME);
@@ -57,7 +51,7 @@ public class MainActivity extends Activity {
         try {
             NewsScheduler.schedule(this);
         } catch (Exception e) {
-            Log.e(TAG, "News-Scheduler konnte nicht gestartet werden", e);
+            Log.e(TAG, "Scheduler konnte nicht gestartet werden", e);
         }
 
         // Erster News-Check im Hintergrund
@@ -65,7 +59,7 @@ public class MainActivity extends Activity {
             try {
                 NewsChecker.check(getApplicationContext());
             } catch (Exception e) {
-                Log.e(TAG, "Erster News-Check fehlgeschlagen", e);
+                Log.e(TAG, "News-Check fehlgeschlagen", e);
             }
         });
 
@@ -73,6 +67,37 @@ public class MainActivity extends Activity {
         newsThread.start();
     }
 
+    /**
+     * Statusleiste und Navigationsleiste konfigurieren.
+     */
+    private void configureSystemBars() {
+
+        Window window = getWindow();
+
+        window.clearFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
+
+        window.setStatusBarColor(Color.WHITE);
+        window.setNavigationBarColor(Color.WHITE);
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
+        }
+
+        if (Build.VERSION.SDK_INT >= 23) {
+
+            window.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            );
+        }
+    }
+
+    /**
+     * WebView initialisieren.
+     */
     private void initializeWebView() {
 
         try {
@@ -104,12 +129,7 @@ public class MainActivity extends Activity {
                         WebView view,
                         String url) {
 
-                    try {
-                        return handleUrl(Uri.parse(url));
-                    } catch (Exception e) {
-                        Log.e(TAG, "Ungültige URL", e);
-                        return true;
-                    }
+                    return handleUrl(Uri.parse(url));
                 }
 
                 @Override
@@ -120,7 +140,7 @@ public class MainActivity extends Activity {
 
                     if (request.isForMainFrame()) {
                         Log.e(TAG,
-                                "WebView-Ladefehler: "
+                                "WebView-Fehler: "
                                         + error.getDescription());
                     }
                 }
@@ -130,7 +150,7 @@ public class MainActivity extends Activity {
 
         } catch (RuntimeException | LinkageError e) {
 
-            Log.e(TAG, "WebView konnte nicht initialisiert werden", e);
+            Log.e(TAG, "WebView konnte nicht gestartet werden", e);
 
             webView = null;
 
@@ -138,25 +158,36 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Interne und externe Links unterscheiden.
+     */
     private boolean handleUrl(Uri uri) {
 
         if (uri == null) {
             return true;
         }
 
-        if (isInternal(uri)) {
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+
+        boolean internal =
+                "https".equalsIgnoreCase(scheme)
+                        && host != null
+                        && (
+                        host.equalsIgnoreCase("baedle.com")
+                                || host.toLowerCase().endsWith(".baedle.com")
+                );
+
+        if (internal) {
             return false;
         }
 
-        String scheme = uri.getScheme();
-
         if (scheme == null ||
                 !(scheme.equalsIgnoreCase("http")
-                || scheme.equalsIgnoreCase("https")
-                || scheme.equalsIgnoreCase("mailto")
-                || scheme.equalsIgnoreCase("tel"))) {
+                        || scheme.equalsIgnoreCase("https")
+                        || scheme.equalsIgnoreCase("mailto")
+                        || scheme.equalsIgnoreCase("tel"))) {
 
-            Log.w(TAG, "Nicht unterstütztes URL-Schema: " + scheme);
             return true;
         }
 
@@ -177,6 +208,9 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    /**
+     * Webseite laden.
+     */
     private void openUrl(String url) {
 
         if (webView == null) {
@@ -187,7 +221,17 @@ public class MainActivity extends Activity {
 
             Uri uri = Uri.parse(url);
 
-            if (isInternal(uri)) {
+            String host = uri.getHost();
+
+            boolean internal =
+                    "https".equalsIgnoreCase(uri.getScheme())
+                            && host != null
+                            && (
+                            host.equalsIgnoreCase("baedle.com")
+                                    || host.toLowerCase().endsWith(".baedle.com")
+                    );
+
+            if (internal) {
                 webView.loadUrl(url);
             } else {
                 webView.loadUrl(HOME);
@@ -196,10 +240,14 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
 
             Log.e(TAG, "URL konnte nicht geöffnet werden", e);
+
             webView.loadUrl(HOME);
         }
     }
 
+    /**
+     * Fallback, falls kein WebView verfügbar ist.
+     */
     private void showFallback() {
 
         LinearLayout layout = new LinearLayout(this);
@@ -207,7 +255,6 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(40, 60, 40, 40);
         layout.setGravity(android.view.Gravity.CENTER);
-
         layout.setBackgroundColor(Color.WHITE);
 
         TextView title = new TextView(this);
@@ -220,10 +267,8 @@ public class MainActivity extends Activity {
 
         message.setText(
                 "Die Webseite kann leider nicht angezeigt werden.\n\n"
-                + "Auf diesem Gerät ist möglicherweise kein "
-                + "funktionsfähiger Android WebView installiert.\n\n"
-                + "Bitte überprüfe die WebView-Komponente "
-                + "deines Android-Systems."
+                        + "Möglicherweise ist kein kompatibler "
+                        + "Android WebView installiert."
         );
 
         message.setTextSize(16);
@@ -238,12 +283,10 @@ public class MainActivity extends Activity {
 
             try {
 
-                Intent intent = new Intent(
+                startActivity(new Intent(
                         Intent.ACTION_VIEW,
                         Uri.parse(HOME)
-                );
-
-                startActivity(intent);
+                ));
 
             } catch (Exception e) {
 
@@ -258,6 +301,9 @@ public class MainActivity extends Activity {
         setContentView(layout);
     }
 
+    /**
+     * Benachrichtigungsberechtigung anfordern.
+     */
     private void requestNotificationPermission() {
 
         if (Build.VERSION.SDK_INT >= 33
